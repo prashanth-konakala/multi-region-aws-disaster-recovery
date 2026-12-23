@@ -1,57 +1,98 @@
 # Multi-Region AWS Disaster Recovery
 
-**In plain English:** how to keep an online service running even if one whole cloud location fails, by running it in more than one place and practising how to switch over.
+A practical skeleton for surviving the loss of an AWS region — and, just as
+importantly, the runbooks and checks that make recovery a rehearsed routine
+instead of an improvisation.
 
-> Status: learning/portfolio case study in progress. It explains an approach and results from my public profile; it is not production code and contains no internal employer details.
+In plain English: your application normally runs in one region (primary).
+A second region (secondary) keeps copies of your data and enough
+infrastructure ready to take over. If the primary region becomes unhealthy,
+DNS (Route 53) sends users to the secondary. When the primary recovers,
+you fail back in a controlled way.
 
-## Why it matters
+## What is included
 
-If a service lives in only one place, one failure can take it offline for everyone. Spreading it across regions (separate AWS locations around the world) means users can be sent to a healthy copy instead.
+- **Terraform skeleton** (`terraform/`) with aliased providers for two
+  regions, a reusable regional stack module, Route 53 failover records
+  with health checks, S3 cross-region replication, and AWS Backup plans
+  with cross-region copy.
+- **RTO / RPO guide** (`docs/rto-rpo.md`) — how to pick recovery targets
+  and what each strategy costs.
+- **Runbooks** (`docs/runbooks/`) — failover, failback, backup restore,
+  and a game-day (practice drill) checklist.
+- **Scripts** (`scripts/`) — read-only health and backup checks you can
+  run before, during, and after an incident.
+- **CI** — Terraform fmt/validate/TFLint plus script syntax checks.
+  CI never applies changes and needs no AWS credentials.
 
-## The problem
+## Strategies at a glance
 
-- A single-region service is a single point of failure
-- Incidents took too long to detect, decide on and recover from
-- Teams need a clear, agreed definition of "healthy" before an incident happens
+| Strategy | Secondary region | Typical RTO | Typical RPO | Cost |
+| --- | --- | --- | --- | --- |
+| Backup & restore | Backups only | Hours | Hours | Lowest |
+| Pilot light | Data replicated, minimal compute | Tens of minutes | Minutes | Low |
+| Warm standby | Scaled-down full stack running | Minutes | Minutes or less | Medium |
+| Active/active | Full traffic in both regions | Near zero | Near zero | Highest |
 
-## The approach
+This repo implements a **pilot-light / warm-standby ready** skeleton:
+data is replicated continuously, the secondary stack exists, and
+`secondary_desired_count` controls how warm it runs. Start small,
+measure a real failover in a game day, then decide how warm you need to be.
 
-1. **Run in multiple regions** so traffic can move if one region has problems.
-2. **Measure health with SLOs and SLIs** — simply put, agreed targets (for example, "99.99% of requests succeed") and the measurements that show whether the target is being met.
-3. **Automate failover** (switching to the backup region) and rehearse it, so it is routine rather than improvised.
-4. **Improve incident management** with clear alerts, runbooks (step-by-step recovery guides) and post-incident reviews.
+## Quick start
 
-## Tools, explained simply
+> Creates real AWS resources and can incur cost in two regions.
+> Review the plan, use a sandbox account while learning, and destroy
+> resources you no longer need.
 
-- **AWS** — Amazon's cloud, where the service runs in several regions
-- **Route 53** — the traffic director that sends users to a healthy region
-- **Terraform** — describes infrastructure in code so every region is built the same way
-- **Dynatrace / Splunk** — monitoring tools that spot problems and help find the cause
-
-## How it flows
-
-```text
-Users -> Route 53 (traffic director) -> Region A (primary)  -> service
-                                     -> Region B (standby)  -> service
-Health checks watch both regions. If Region A fails, traffic moves to Region B.
+```bash
+cd terraform
+cp terraform.tfvars.example terraform.tfvars
+# Edit: regions, domain name, hosted zone ID, image, bucket names.
+terraform init
+terraform plan
+terraform apply
 ```
 
-## Results (from my public profile)
+Then rehearse: follow [the game-day runbook](docs/runbooks/game-day.md)
+in a non-production environment before you ever need this for real.
 
-- **99.99% uptime** across a multi-region AWS platform
-- **MTTR reduced by 30%** — MTTR means "mean time to recover": incidents were fixed about a third faster
+## Repository layout
 
-## Roadmap
+```text
+.
+├── terraform/
+│   ├── main.tf            # providers + both regional stacks
+│   ├── route53.tf         # failover DNS + health checks
+│   ├── storage.tf         # S3 replication + AWS Backup
+│   ├── variables.tf
+│   ├── outputs.tf
+│   └── modules/
+│       └── regional-stack/
+├── docs/
+│   ├── architecture.md
+│   ├── rto-rpo.md
+│   └── runbooks/
+│       ├── failover.md
+│       ├── failback.md
+│       ├── backup-restore.md
+│       └── game-day.md
+└── scripts/
+    ├── health-check.sh
+    ├── backup-verify.sh
+    └── failover-check.py
+```
 
-- [x] Case-study write-up
-- [ ] Example multi-region architecture diagram
-- [ ] Sample SLO/SLI definitions and alert rules
-- [ ] Failover runbook template
-- [ ] Terraform examples (clearly marked placeholders)
+## Principles
 
-## Author
+1. **Data first.** Compute is replaceable; unreplicated data is not.
+2. **Automate detection, rehearse decisions.** Health checks can move DNS,
+   but people should practise the surrounding steps.
+3. **Failback is part of the design**, not an afterthought.
+4. **Test restores.** A backup that has never been restored is a hope,
+   not a backup.
+5. **No secrets in git.** Real `terraform.tfvars` files stay local.
 
-Prashanth Konakala — DevOps & Site Reliability Engineer
+## License
 
-- GitHub: https://github.com/prashanth-konakala
-- LinkedIn: https://www.linkedin.com/in/prashanth-konakala-15929962
+MIT — see [LICENSE](LICENSE).
